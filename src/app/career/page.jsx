@@ -23,7 +23,7 @@ export const metadata = {
     url: "https://dawnscientific.com/career",
     siteName: "Dawn Scientific",
     type: "website",
-    locale: "en_IN",
+    locale: "en_US",
 
     images: [
       {

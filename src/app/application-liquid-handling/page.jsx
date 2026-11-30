@@ -23,7 +23,7 @@ export const metadata = {
     url: "https://dawnscientific.com/application-liquid-handling",
     siteName: "Dawn Scientific",
     type: "website",
-    locale: "en_IN",
+    locale: "en_US",
 
     images: [
       {

@@ -37,7 +37,7 @@ export const metadata = {
     url: "https://dawnscientific.com/blog",
     siteName: "Dawn Scientific",
     type: "website",
-    locale: "en_IN",
+    locale: "en_US",
 
     images: [
       {

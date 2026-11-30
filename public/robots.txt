@@ -1,5 +1,7 @@
-# Allow all crawlers
+# Allow all search engines and AI crawlers
 User-agent: *
+Allow: /
+
 Disallow: /admin/
 Disallow: /login/
 Disallow: /private/
@@ -8,10 +10,14 @@ Disallow: /checkout
 Disallow: /account
 Disallow: /user
 
-# Crawl delay (optional, in seconds)
-Crawl-delay: 10
+# XML Sitemaps
 Sitemap: https://dawnscientific.com/sitemap.xml
-Sitemap: https://dawnscientific.com/dawnscientific-sitemap_20k.xml
-Sitemap: https://dawnscientific.com/dawnscientific-sitemap_30k.xml
-Sitemap: https://dawnscientific.com/dawnscientific-sitemap-brand.xml
-Sitemap: https://dawnscientific.com/dawnscientific-sitemap-products40k.xml
+Sitemap: https://dawnscientific.com/sitemap-categories.xml
+Sitemap: https://dawnscientific.com/sitemap-brands.xml
+Sitemap: https://dawnscientific.com/sitemap-blogs.xml
+Sitemap: https://dawnscientific.com/sitemap-pages.xml
+Sitemap: https://dawnscientific.com/sitemap-products-1.xml
+Sitemap: https://dawnscientific.com/sitemap-products-2.xml
+Sitemap: https://dawnscientific.com/sitemap-products-3.xml
+Sitemap: https://dawnscientific.com/sitemap-products-4.xml
+Sitemap: https://dawnscientific.com/sitemap-products-5.xml

@@ -22,7 +22,7 @@ import Link from "next/link"
             url: "https://dawnscientific.com/educational",
             siteName: "Dawn Scientific",
             type: "website",
-            locale: "en_IN",
+            locale: "en_US",
 
             images: [
                 {
