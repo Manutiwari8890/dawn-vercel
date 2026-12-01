@@ -9,14 +9,15 @@ import { useStripe, useElements, CardElement } from "@stripe/react-stripe-js";
 import Select from 'react-select'
 import { useLoader } from '@/context/LoaderContext';
 import ProtectedRoute from '@/components/ProtectedRoute';
-
+import PaypalButton from '@/components/PaypalButton';
 
 export default function CheckoutClient(){
     const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
     const searchParams = useSearchParams();
     const key = searchParams.get("order_id")
     const orderId = key ? atob(key) : null;
-
+    const [paypalCfg, setPaypalCfg] = useState(null);
+    
     const router = useRouter();
 
     const [isLoading, setIsLoading] = useState(false);
@@ -71,11 +72,22 @@ export default function CheckoutClient(){
     const [shipping_residential, setSresident] = useState(false);
     const [shipDiff, setShidpDiff] = useState(false);
     const [checkTerm, setCheckTerm] = useState(false);
+    const [cardComplete, setCardComplete] = useState(false);
+    const [cardError, setCardError] = useState("");
 
 
     const [billErrors, setBillErrors] = useState({});
     const [messageType, setMessageType] = useState(false);
     const ownBrands = ["chemier", "tristains", "cusp", "lichrom", "bluster", "eks", "kappaa", "dsi"]
+    useEffect(() => {
+        if (!isLoggedIn) return;
+        fetch(`${baseUrl}paypal/config`, {
+            headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        })
+            .then((r) => r.json())
+            .then(setPaypalCfg)
+            .catch(console.error);
+    }, [ isLoggedIn ]);
 
     const states = [
         { value: 'AL', label: 'Alabama' },
@@ -360,10 +372,7 @@ export default function CheckoutClient(){
                 setUserDetail(result?.data)
                 //this is for po commented is right for po
                 //if(result?.data?.company_id || result?.data?.company?.id) setPaymentMethod(result?.data?.payment_method[0])
-                if(result?.data){
-                    setPaymentMethod(((!result?.data?.company || result?.data?.company?.status=="Pending") && !result?.data?.company_id) ? "credit_card" : result?.data?.payment_method?.[0])
-                }
-                //if(result?.data?.company_id || result?.data?.company?.id) setPaymentMethod("credit_card")
+                if(result?.data?.company_id || result?.data?.company?.id) setPaymentMethod("credit_card")
                 if(result?.data?.order_limit) setOrderLimit(result?.data?.order_limit)
                 setUserFetched(true);
             } catch (err) {
@@ -415,13 +424,134 @@ export default function CheckoutClient(){
         total : !orderId ? checkoutData?.total : orderDetails?.total,
     } 
 
+    const isCardMethod = (m) => m === "stripe" || m === "credit_card";
+
+    //const currentAmount = !orderId ? checkoutData?.total : orderDetails?.total;
+    const currentAmount = 1;
+    const authHeaders = () => ({
+        Authorization: `Bearer ${localStorage.getItem("token")}`,
+        "Content-Type": "application/json",
+    });
+
+    const validatePayPal = () => {
+        const errors = billingFormValidate(customerDetails);
+        setBillErrors(errors);
+        return Object.keys(errors).length === 0;
+    };
+
+    const createPayPalOrder = async () => {
+        // shipping address = shipping form if "ship to different address", else billing
+        const s = shipDiff
+            ? {
+                name: `${shipping_fname} ${shipping_lname}`, a1: shipping_address, a2: shipping_address2,
+                city: shipping_city, state: shipping_state, zip: shipping_postcode
+            }
+            : {
+                name: `${billing_fname} ${billing_lname}`, a1: billing_address, a2: billing_address2,
+                city: billing_city, state: billing_state, zip: billing_postcode
+            };
+
+        const res = await fetch(`${baseUrl}paypal/create-order`, {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify({
+                amount: Number(String(currentAmount).replace(/,/g, "")),
+                payer: { email: billing_email, first_name: billing_fname, last_name: billing_lname },
+                shipping: {
+                    full_name: s.name,
+                    address_line_1: s.a1,
+                    address_line_2: s.a2 || null,
+                    city: s.city,
+                    state: s.state,
+                    postcode: s.zip,
+                    country_code: "US",
+                },
+                billing: {
+                    address_line_1: billing_address,
+                    address_line_2: billing_address2 || null,
+                    city: billing_city,
+                    state: billing_state,
+                    postcode: billing_postcode,
+                    country_code: "US",
+                    phone: billing_phone,
+                },
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.id) throw new Error(data.message || "Unable to create PayPal order");
+        return data.id;
+    };
+
+    const onPayPalApprove = async ({ orderID }) => {
+        setIsLoading(true);
+        try {
+            // 1. capture and verify on the server
+            const capRes = await fetch(`${baseUrl}paypal/capture-order`, {
+                method: "POST",
+                headers: authHeaders(),
+                body: JSON.stringify({ payment_intent: orderID }),
+            });
+            const cap = await capRes.json();
+            if (!capRes.ok || !cap.status) {
+                if (cap.issue === "INSTRUMENT_DECLINED") {
+                    setIsLoading(false);
+                    return actions.restart();   // reopens PayPal so the buyer can choose another card
+                }
+                alert(cap.message || "Payment failed");
+                return;
+            }
+
+            // 2. your existing checkout API creates the order
+            const orderData = {
+                ...customerDetails,
+                amount: currentAmount,
+                po_number: null,
+                payment_method: "paypal",
+                order_id: orderId ? Number(orderId) : null,
+                payment_intent_id: orderID,
+                transaction_id: cap.transaction_id,
+            };
+
+            const orderRes = await fetch(`${baseUrl}checkout`, {
+                method: "POST",
+                headers: authHeaders(),
+                body: JSON.stringify(orderData),
+            });
+            const orderResult = await orderRes.json();
+            await fetchCartFromApi();
+
+            if (orderResult?.status) {
+                router.push("/thankyou", { state: { data: orderResult } });
+            } else {
+                alert(orderResult?.message || "Payment received but order failed. Please contact support.");
+            }
+        } catch (err) {
+            console.error(err);
+            alert("Something went wrong while confirming payment");
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const onPayPalError = (err) => {
+        if (err) {
+            console.error(err);
+            alert("PayPal payment failed. Please try again.");
+        }
+        setIsLoading(false);
+    };
+
     async function placeOrder(e) {
         e.preventDefault();
         const errors = billingFormValidate(customerDetails);
         setBillErrors(errors)
         if(Object.keys(errors).length === 0)
         {
-            setIsLoading(true);
+            if (!cardComplete) {
+                setCardError("Please enter complete card details.");
+                return;
+            }
+                setIsLoading(true);
                     const orderData = {
                         ...customerDetails,
                         amount: !orderId ? checkoutData.total : orderDetails?.total,
@@ -1064,7 +1194,7 @@ export default function CheckoutClient(){
                                     </table>
                                     <div className="payment-wrapper">
                                         {/*{(!userDetail?.company_id && !userDetail?.company?.id) ?*/}
-                                        {((!userDetail?.company || userDetail?.company?.status=="Pending") && !userDetail?.company_id) ?
+                                        {(!userDetail?.company || userDetail?.company?.status=="Pending") ?
                                             <> 
                                                 <div className="form-group">
                                                     <label>
@@ -1075,7 +1205,13 @@ export default function CheckoutClient(){
                                                     </label>
                                                 </div>
                                                 <div className="form-group card-details">
-                                                    <CardElement />
+                                                    {/*<CardElement onChange={(event) => {
+                                                        setCardComplete(event.complete);
+                                                        setCardError(event.error?.message || "");
+                                                    }} />*/}
+                                                    {cardError && (
+                                                        <p className="error text-red-500 mt-2">{cardError}</p>
+                                                    )}
                                                 </div>    
                                             </> : 
                                             <>
@@ -1109,7 +1245,7 @@ export default function CheckoutClient(){
                                                                         <label>
                                                                             <div className="title">
                                                                                 <img src="/assets/images/atm-card.webp" loading="lazy" />
-                                                                                Credit/Debit Card 
+                                                                                Credit/Debit Card
                                                                             </div>
                                                                         </label>
                                                                     </div>
@@ -1130,7 +1266,6 @@ export default function CheckoutClient(){
                                                 }
                                             </>
                                         }
-                                        
                                         <div className="confirmation mt-2">
                                             <div className="form-check mb-2">
                                                 <label htmlFor="residential">
@@ -1163,7 +1298,24 @@ export default function CheckoutClient(){
                                                 }
                                         </div>
                                     </div>
-                                        <button className={`btn btn-primary w-100 ${isLoading ? 'loading' : ''}`} type="submit" onClick={placeOrder} aria-label="Place Order">{!isLoading ? ` ${(Number(orderLimit) < Number(checkoutData?.total)) && (orderLimit) ? "Submit Draft Order" : "Place Order"}` : ""}</button>
+                                    <PaypalButton
+                                            clientId={paypalCfg?.client_id}
+                                            currency={paypalCfg?.currency}
+                                            amount={currentAmount}
+                                            //amount={10}
+                                            validate={validatePayPal}
+                                            createOrder={createPayPalOrder}
+                                            onApprove={onPayPalApprove}
+                                            onError={onPayPalError}
+                                            disabled={isLoading}
+                                        />
+                                        {!(isCardMethod(paymentMethod) || (!userDetail?.company || userDetail?.company?.status === "Pending")) && (
+                                            <button className={`btn btn-primary w-100 ${isLoading ? 'loading' : ''}`} type="submit" onClick={placeOrder} aria-label="Place Order">
+                                                {!isLoading ? ` ${(Number(orderLimit) < Number(checkoutData?.total)) && (orderLimit) ? "Submit Draft Order" : "Place Order"}` : ""}
+                                            </button>
+                                        )}
+                                        
+                                        {/*<button className={`btn btn-primary w-100 ${isLoading ? 'loading' : ''}`} type="submit" onClick={placeOrder} aria-label="Place Order">{!isLoading ? ` ${(Number(orderLimit) < Number(checkoutData?.total)) && (orderLimit) ? "Submit Draft Order" : "Place Order"}` : ""}</button>*/}
                                 </div>
                             </div>
                         </div>
